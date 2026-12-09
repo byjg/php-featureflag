@@ -13,7 +13,14 @@ The `SearchOrder` enum provides three strategies:
 
 - **`SearchOrder::Selector`** (Default) - Iterate by the order selectors were added
 - **`SearchOrder::FeatureFlags`** - Iterate by the order feature flags were defined
-- **`SearchOrder::Custom`** - Iterate by a custom list of specific flags
+- **`SearchOrder::Custom`** - Iterate by a custom list of specific flags, in the order of that list
+
+In `FeatureFlags` and `Custom` order the handlers are grouped by flag: all handlers of the first flag, then all
+handlers of the next one. Inside a flag they keep the order they were added. A `FeatureFlagSelectorSet` belongs to the
+first flag it checks.
+
+In every order, a selector with [`stopPropagation()`](featureflag-selector.md#stoppropagation) that runs stops all the
+handlers that would run after it, whatever their flag.
 
 ## Choosing the Right Order
 
@@ -25,7 +32,7 @@ The `SearchOrder` enum provides three strategies:
 
 ## SearchOrder::Selector (Default)
 
-Iterates through selectors in the order they were added to the dispatcher:
+Iterates through selectors in the order they were added to the dispatcher, whatever their flag:
 
 ```php
 use ByJG\FeatureFlag\SearchOrder;
@@ -44,6 +51,8 @@ $dispatcher->withSearchOrder(SearchOrder::Selector);
 // Dispatches in order: selector1 → selector2 → selector3
 $dispatcher->dispatch();
 ```
+
+Added as `s1` (flag `a`), `s2` (flag `b`), `s3` (flag `a`), they run `s1 → s2 → s3`.
 
 **Best for:**
 
@@ -76,6 +85,7 @@ $dispatcher->add($anotherSelectorForFlagA);
 $dispatcher->withSearchOrder(SearchOrder::FeatureFlags);
 
 // Dispatches in flag order: flag-a → flag-b → flag-c
+// $selectorForFlagA → $anotherSelectorForFlagA → $selectorForFlagB
 $dispatcher->dispatch();
 ```
 
@@ -87,7 +97,7 @@ $dispatcher->dispatch();
 
 ## SearchOrder::Custom
 
-Limits execution to a specific subset of feature flags:
+Limits execution to a specific subset of feature flags, checked in the order of the list:
 
 ```php
 use ByJG\FeatureFlag\SearchOrder;
@@ -113,9 +123,15 @@ $dispatcher->add($selector5);
 // Only check feature-2 and feature-4 (in that order)
 $dispatcher->withSearchOrder(SearchOrder::Custom, ['feature-2', 'feature-4']);
 
-// Only selectors matching feature-2 and feature-4 execute
+// Only selectors matching feature-2 and feature-4 execute: feature-2's first, then feature-4's
 $dispatcher->dispatch();
 ```
+
+The list holds flag names only. Their values are read on every `dispatch()`, so a listed flag added or
+changed after `withSearchOrder()` is seen.
+
+A `FeatureFlagSelectorSet` is picked by the first flag it checks; its other flags do not need to be in the list, their
+values are read when it is matched.
 
 **Best for:**
 
@@ -135,7 +151,8 @@ $dispatcher->dispatch();
 
 :::warning
 When using `SearchOrder::Custom`, you **must** provide the array of flag names as the second parameter. An exception is
-thrown if the array is empty or if you provide flags without using Custom mode.
+thrown if the array is empty or if you provide flags without using Custom mode. When it throws, the dispatcher keeps
+its previous search order.
 :::
 
 ## Examples

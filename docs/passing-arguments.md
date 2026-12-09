@@ -184,6 +184,9 @@ $dispatcher->addClass(NotificationService::class);
 $dispatcher->dispatch($device, 'New Message', 'You have a new message');
 ```
 
+If both flags are set, both methods receive `($device, 'New Message', 'You have a new message')`, and `sendDigest()`
+fails with a `TypeError`. Give the methods of one dispatcher signatures that accept the same arguments.
+
 ## Optional Arguments
 
 Handle optional arguments gracefully:

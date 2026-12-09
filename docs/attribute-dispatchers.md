@@ -25,10 +25,10 @@ class NotificationService
     }
 
     #[FeatureFlagAttribute('sms-notifications')]
-    public function sendSMS(string $phone): void
+    public function sendSMS(string $to, string $message): void
     {
         // This method executes when 'sms-notifications' flag is set (any value)
-        echo "Sending SMS to {$phone}\n";
+        echo "Sending SMS to {$to}\n";
     }
 
     #[FeatureFlagAttribute('push-notifications', 'beta')]
@@ -71,8 +71,11 @@ $dispatcher = new FeatureFlagDispatcher();
 $dispatcher->addClass(NotificationService::class);
 
 // Dispatch with arguments
-$dispatcher->dispatch('user@example.com', 'Hello', '+1234567890');
+$dispatcher->dispatch('user@example.com', 'Hello');
+// Runs sendEmail('user@example.com', 'Hello') and sendSMS('user@example.com', 'Hello')
 ```
+
+Every matching method receives the same positional arguments, so their signatures must accept them.
 
 ## How It Works
 

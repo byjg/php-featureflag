@@ -82,7 +82,7 @@ $selector = FeatureFlagSelector::whenFlagIsSet('debug-mode', $debugHandler);
 ### stopPropagation()
 
 By default, when multiple selectors match, **all** handlers are executed in order. Use `stopPropagation()` to prevent
-subsequent handlers from executing after the current one:
+every later handler from executing once the current one runs, whatever flag those handlers check:
 
 ```php
 $dispatcher->add(
@@ -99,8 +99,11 @@ $dispatcher->dispatch();
 ```
 
 :::warning
-`stopPropagation()` only stops handlers added after the current selector. Previously added handlers that match will
-still execute.
+`stopPropagation()` only stops the handlers that would run **after** this one; matching handlers that ran before it
+are not undone. Which handlers come after depends on the [search order](search-order.md): with the default
+`SearchOrder::Selector` it is the handlers added after this selector; with `SearchOrder::FeatureFlags` and
+`SearchOrder::Custom`, handlers are grouped by flag, so it is the rest of this flag's handlers and every handler of the
+flags that follow. A selector that does not match does not stop anything.
 :::
 
 ## Examples
@@ -156,7 +159,13 @@ $dispatcher->add(
 $dispatcher->add(
     FeatureFlagSelector::whenFlagIsSet('feature-b', $handlerB)
 );
+
+// With maintenance-mode set, only $maintenanceHandler executes
+$dispatcher->dispatch();
 ```
+
+This relies on the default `SearchOrder::Selector`, where the maintenance selector runs first because it was added
+first.
 
 ## Method Chaining
 
