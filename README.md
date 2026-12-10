@@ -82,7 +82,8 @@ $dispatcher->dispatch();
 
 :::note
 If one or more feature flags match the condition, **all matching handlers will be executed** in the order they were
-added.
+added. A selector with `stopPropagation()` that runs stops every handler after it. See
+[Search Order](docs/search-order.md) for the other orders.
 :::
 
 ## Managing the Flags
@@ -126,7 +127,7 @@ composer require "byjg/featureflag"
 ## Requirements
 
 - PHP 8.3 to 8.6
-- PSR-11 Container (optional, for container integration)
+- `psr/container` (PSR-11), installed as a dependency; a container is needed only for `FeatureFlags::addFromContainer()`
 
 ## Running Tests
 

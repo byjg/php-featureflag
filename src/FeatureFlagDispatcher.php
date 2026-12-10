@@ -10,6 +10,7 @@ use ReflectionMethod;
 
 class FeatureFlagDispatcher
 {
+    /** @var list<FeatureFlagSelector|FeatureFlagSelectorSet> Selectors in the order they were added */
     protected array $selectors = [];
 
     protected SearchOrder $searchOrder = SearchOrder::Selector;
@@ -17,35 +18,9 @@ class FeatureFlagDispatcher
 
     public function add(FeatureFlagSelector|FeatureFlagSelectorSet $selector): static
     {
-        if ($selector instanceof FeatureFlagSelector) {
-            $this->addSelector($selector);
-        } else {
-            $this->addSelectorSet($selector);
-        }
+        $this->selectors[] = $selector;
 
         return $this;
-    }
-
-    protected function addSelector(FeatureFlagSelector $selector): void
-    {
-        if (!isset($this->selectors[$selector->getFlagName()])) {
-            $this->selectors[$selector->getFlagName()] = [];
-        }
-
-        $this->selectors[$selector->getFlagName()][] = $selector;
-    }
-
-    protected function addSelectorSet(FeatureFlagSelectorSet $selectorSet): void
-    {
-        $list = $selectorSet->get();
-
-        $keys = array_keys($list);
-
-        if (!isset($this->selectors[$keys[0]])) {
-            $this->selectors[$keys[0]] = [];
-        }
-
-        $this->selectors[$keys[0]][] = $list;
     }
 
     /**
@@ -80,7 +55,6 @@ class FeatureFlagDispatcher
 
     public function withSearchOrder(SearchOrder $searchOrder, array $flags = []): static
     {
-        $this->searchOrder = $searchOrder;
         if ($searchOrder == SearchOrder::Custom && empty($flags)) {
             throw new \InvalidArgumentException("You must provide the flags when using Custom search order");
         }
@@ -88,139 +62,80 @@ class FeatureFlagDispatcher
             throw new \InvalidArgumentException("You must not provide the flags when not using Custom search order");
         }
 
-        if (!empty($flags)) {
-            $this->limitFlags = array_filter(
-                FeatureFlags::getFlags(),
-                fn($key) => in_array($key, $flags),
-                ARRAY_FILTER_USE_KEY
-            );
-        }
+        $this->searchOrder = $searchOrder;
+        $this->limitFlags = array_values(array_unique($flags));
 
         return $this;
     }
 
     public function dispatch(...$args): int
     {
-        return match ($this->searchOrder) {
-            SearchOrder::Selector => $this->dispatchQuerySelector($this->selectors, true, ...$args),
-            SearchOrder::FeatureFlags => $this->dispatchQueryingFlags(FeatureFlags::getFlags(), $this->selectors, true, ...$args),
-            SearchOrder::Custom => $this->dispatchQueryingFlags($this->limitFlags, $this->selectors, true, ...$args),
-            default => 0,
+        $selectors = match ($this->searchOrder) {
+            SearchOrder::Selector => $this->selectors,
+            SearchOrder::FeatureFlags => $this->selectorsByFlag(array_keys(FeatureFlags::getFlags())),
+            SearchOrder::Custom => $this->selectorsByFlag($this->limitFlags),
         };
-    }
 
-    protected function dispatchQueryingFlags(array $flagList, array $selectorList, bool $invoke, ...$args): int
-    {
         $count = 0;
-        foreach ($flagList as $flagName => $flagValue) {
-            if (!isset($selectorList[$flagName])) {
+        foreach ($selectors as $selector) {
+            $first = $this->firstSelector($selector);
+            if ($first === null || !$this->isMatch($selector)) {
                 continue;
             }
 
-            if (!FeatureFlags::hasFlag($flagName)) {
-                continue;
-            }
-
-            foreach ($selectorList[$flagName] as $selector) {
-                $result = $this->match($selector, $flagName, $flagValue, $flagList, $invoke, ...$args);
-                $count += ($result < 0 ? -$result : $result);
-                if ($result < 0) {
-                    break;
-                }
+            $first->invoke(...$args);
+            $count++;
+            if (!$first->isContinueProcessing()) {
+                break;
             }
         }
 
         return $count;
     }
 
-    protected function dispatchQuerySelector(array $selectorList, bool $invoke, ...$args): int
+    /**
+     * The selectors grouped by flag name, following the order of $flagNames. Inside a flag they keep the order
+     * they were added. A selector set belongs to the first flag it checks.
+     */
+    protected function selectorsByFlag(array $flagNames): array
     {
-        $count = 0;
-        foreach ($selectorList as $flagName => $selectors) {
-            /** @var FeatureFlagSelector $selector */
-            foreach ($selectors as $selector) {
-                if (!FeatureFlags::hasFlag($flagName)) {
-                    continue;
-                }
-
-                $result = $this->match($selector, $flagName, FeatureFlags::getFlag($flagName), [], $invoke, ...$args);
-                $count += ($result < 0 ? -$result : $result);
-                if ($result < 0) {
-                    break;
+        $result = [];
+        foreach ($flagNames as $flagName) {
+            foreach ($this->selectors as $selector) {
+                if ($this->firstSelector($selector)?->getFlagName() === $flagName) {
+                    $result[] = $selector;
                 }
             }
         }
 
-        return $count;
+        return $result;
     }
 
-    protected function match(FeatureFlagSelector|array $selector, string $flagName, mixed $flagValue, array $flagList, bool $invoke, mixed ...$args): int
+    protected function firstSelector(FeatureFlagSelector|FeatureFlagSelectorSet $selector): ?FeatureFlagSelector
     {
-        if (is_array($selector)) {
-            return $this->matchSelectorArray($selector, $flagName, $flagValue, $flagList, $invoke, ...$args);
+        if ($selector instanceof FeatureFlagSelector) {
+            return $selector;
         }
 
-        return $this->matchSelector($selector, $flagName, $flagValue, $invoke, ...$args);
+        $list = $selector->get();
+        return empty($list) ? null : reset($list)[0];
     }
 
-    protected function matchSelector(FeatureFlagSelector $selector, string $flagName, mixed $flagValue, bool $invoke, mixed ...$args): int
+    /**
+     * A selector matches when its flag is set with a matching value. A selector set matches when all of its
+     * conditions match.
+     */
+    protected function isMatch(FeatureFlagSelector|FeatureFlagSelectorSet $selector): bool
     {
-        if ($selector->isMatch($flagName, $flagValue)) {
-            if ($invoke) {
-                $selector->invoke(...$args);
-            }
-            if (!$selector->isContinueProcessing()) {
-                return -1;
-            }
-            return 1;
-        }
+        $conditions = $selector instanceof FeatureFlagSelector ? [$selector] : array_merge(...array_values($selector->get()));
 
-        return 0;
-    }
-
-    protected function matchSelectorArray(array $selector, string $flagName, mixed $flagValue, array $flagList, bool $invoke, mixed ...$args): int
-    {
-        $firstArray = array_shift($selector);
-        if ($firstArray === null || !isset($firstArray[0])) {
-            return 0;
-        }
-        $first = $firstArray[0];
-        if (!$first->isMatch($flagName, $flagValue)) {
-            return 0;
-        }
-        if (empty($flagList)) {
-            $subCount = $this->dispatchQuerySelector($selector, false);
-        } else {
-            $subCount = $this->dispatchQueryingFlags($flagList, $selector, false);
-        }
-
-        if ($subCount === count($selector)) {
-            return $this->matchSelector($first, $flagName, $flagValue, $invoke, ...$args);
-        }
-
-        return 0;
-    }
-
-    protected function dispatchQueryCustom(...$args): int
-    {
-        $count = 0;
-        foreach ($this->limitFlags as $flagName) {
-            if (!isset($this->selectors[$flagName])) {
-                continue;
-            }
-
-            $selectors = $this->selectors[$flagName];
-            foreach ($selectors as $selector) {
-                if ($selector->isMatch($flagName, FeatureFlags::getFlag($flagName))) {
-                    $selector->invoke(...$args);
-                    $count++;
-                    if (!$selector->isContinueProcessing()) {
-                        break;
-                    }
-                }
+        foreach ($conditions as $condition) {
+            $flagName = $condition->getFlagName();
+            if (!FeatureFlags::hasFlag($flagName) || !$condition->isMatch($flagName, FeatureFlags::getFlag($flagName))) {
+                return false;
             }
         }
 
-        return $count;
+        return true;
     }
 }
